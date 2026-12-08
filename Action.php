@@ -30,39 +30,87 @@ class DownloadFile_Action extends Typecho_Widget
      * @throws Typecho_Db_Exception
      */
     public function downloadFile(){
+        $cid = (int)$this->request->filter('int')->cid;
+        if ($cid <= 0) {
+            throw new \InvalidArgumentException("文件不存在");
+        }
 
-        //throw new Typecho_Widget_Exception(_t('文件不存在'), 404);
-        //Typecho_Widget::widget('Widget_Contents_Attachment_Edit')->to($attachment);
-        if($this->request->filter('int')->cid) {
-            Typecho_Db::get()->fetchRow(Typecho_Db::get()->select()->from('table.contents')
-                ->where('table.contents.type = ?', 'attachment')
-                ->where('table.contents.cid = ?', $this->request->filter('int')->cid)
-                ->limit(1), array($this, 'push'));
-            if (!$this->have()) {
-                throw new \InvalidArgumentException("文件不存在");
-            }
-            $info = unserialize($this->text);
-            header("Pragma: public");
-            header("Expires: 0");
-            header("Cache-Control: must-revalidate, post-check=0, pre-check=0");
-            header("Cache-Control: private", false);
-            header("Content-Type: {$info['mime']}");
-            header("Content-Disposition: attachment; filename=\"{$info['name']}\";" );
-            header("Content-Transfer-Encoding: binary");
-            header("Content-Length: {$info['size']}");
-            // download
-            $file = @fopen($_SERVER['DOCUMENT_ROOT'].$info['path'],"rb");
-            if ($file) {
-                while(!feof($file)) {
-                    print(fread($file, 1024*8));
-                    flush();
-                    if (connection_status()!=0) {
-                        @fclose($file);
-                        die();
-                    }
-                }
-                @fclose($file);
+        Typecho_Db::get()->fetchRow(Typecho_Db::get()->select()->from('table.contents')
+            ->where('table.contents.type = ?', 'attachment')
+            ->where('table.contents.cid = ?', $cid)
+            ->limit(1), array($this, 'push'));
+
+        if (!$this->have()) {
+            throw new \InvalidArgumentException("文件不存在");
+        }
+
+        $rawText = (string)$this->text;
+        $info = json_decode($rawText, true);
+
+        if (!is_array($info)) {
+            $unserialized = @unserialize($rawText);
+            if (is_array($unserialized)) {
+                $info = $unserialized;
             }
         }
+
+        if (!is_array($info) || empty($info['path'])) {
+            throw new \InvalidArgumentException("附件信息无效");
+        }
+
+        $relativePath = '/' . ltrim((string)$info['path'], '/');
+        $docRoot = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? __TYPECHO_ROOT_DIR__), '/');
+        $fullPath = $docRoot . $relativePath;
+
+        if (!is_file($fullPath) || !is_readable($fullPath)) {
+            throw new \InvalidArgumentException("文件不存在或不可读");
+        }
+
+        $mime = !empty($info['mime'])
+            ? str_replace(array("\r", "\n"), '', (string)$info['mime'])
+            : 'application/octet-stream';
+
+        $rawName = !empty($info['name']) ? basename((string)$info['name']) : basename($fullPath);
+        $safeName = str_replace(array("\r", "\n", '"'), '_', $rawName);
+
+        if (isset($info['size']) && is_numeric($info['size']) && (int)$info['size'] >= 0) {
+            $size = (int)$info['size'];
+        } else {
+            $actualSize = @filesize($fullPath);
+            $size = ($actualSize !== false && $actualSize >= 0) ? $actualSize : null;
+        }
+
+        if (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+
+        header("Pragma: public");
+        header("Expires: 0");
+        header("Cache-Control: must-revalidate, post-check=0, pre-check=0");
+        header("Cache-Control: private", false);
+        header("Content-Type: {$mime}");
+        header("Content-Disposition: attachment; filename=\"{$safeName}\";");
+        header("Content-Transfer-Encoding: binary");
+        if ($size !== null) {
+            header("Content-Length: {$size}");
+        }
+
+        $file = @fopen($fullPath, "rb");
+        if ($file) {
+            while (!feof($file)) {
+                $chunk = fread($file, 1024 * 8);
+                if ($chunk === false) {
+                    break;
+                }
+                echo $chunk;
+                flush();
+                if (connection_status() != 0) {
+                    @fclose($file);
+                    exit;
+                }
+            }
+            @fclose($file);
+        }
+        exit;
     }
 }
