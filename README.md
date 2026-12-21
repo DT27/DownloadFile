@@ -19,3 +19,5 @@
 ## License
 > Copyright © 2016 [DT27](https://dt27.cn)  
 > License: [GNU General Public License v3.0](https://github.com/DT27/DownloadFile/blob/master/LICENSE.txt)
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
